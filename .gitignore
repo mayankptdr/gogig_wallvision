@@ -1,0 +1,7 @@
+data/
+outputs/
+*.pt
+*.pth
+*.onnx
+__pycache__/
+.env
