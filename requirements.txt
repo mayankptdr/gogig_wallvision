@@ -1,0 +1,8 @@
+﻿fastapi==0.165.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+ultralytics==8.4.222
+opencv-python==5.1.0.95
+numpy==2.4.6
+scikit-learn==1.9.1
+Pillow==13.0.0
