@@ -1,31 +1,50 @@
-﻿import os
+﻿
+import os
 import cv2
+import json
 import numpy as np
+
+from scale_calibration import calibrate_dimensions
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 MASK_PATH = os.path.join(
-    ROOT, "outputs", "debug", "integrated_sample_01", "painting_mask.png"
+    ROOT, "outputs", "debug", "integrated_sample_01",
+    "painting_mask.png"
 )
+
 IMAGE_PATH = os.path.join(
-    ROOT, "data", "wall-painting-assignment-samples", "images", "sample_01.jpg"
+    ROOT, "data", "wall-painting-assignment-samples",
+    "images", "sample_01.jpg"
 )
+
 OUTPUT_DIR = os.path.join(
     ROOT, "outputs", "debug", "integrated_sample_01"
 )
-
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-mask = cv2.imread(MASK_PATH, cv2.IMREAD_GRAYSCALE)
+
+def order_points(points):
+    points = np.asarray(points, dtype=np.float32)
+    ordered = np.zeros((4, 2), dtype=np.float32)
+    sums = points.sum(axis=1)
+    diffs = np.diff(points, axis=1).reshape(-1)
+
+    ordered[0] = points[np.argmin(sums)]
+    ordered[2] = points[np.argmax(sums)]
+    ordered[1] = points[np.argmin(diffs)]
+    ordered[3] = points[np.argmax(diffs)]
+    return ordered
+
+
 image = cv2.imread(IMAGE_PATH)
+mask = cv2.imread(MASK_PATH, cv2.IMREAD_GRAYSCALE)
 
-if mask is None or image is None:
-    raise FileNotFoundError("Could not load input image or SAM mask.")
+if image is None or mask is None:
+    raise FileNotFoundError("Image or segmentation mask not found.")
 
-# Convert mask into binary format.
 _, binary = cv2.threshold(mask, 127, 255, cv2.THRESH_BINARY)
 
-# Remove small isolated noise and close tiny gaps.
 kernel = np.ones((5, 5), np.uint8)
 cleaned = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
 cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, kernel)
@@ -35,25 +54,17 @@ contours, _ = cv2.findContours(
 )
 
 if not contours:
-    raise RuntimeError("No foreground contour found in SAM mask.")
+    raise RuntimeError("No painting contour found.")
 
-# Select largest connected component.
 contour = max(contours, key=cv2.contourArea)
-area = cv2.contourArea(contour)
+area = float(cv2.contourArea(contour))
 perimeter = cv2.arcLength(contour, True)
 
-print(f"Largest contour area: {area:.0f} pixels")
-print(f"Contour perimeter: {perimeter:.1f} pixels")
-
-# Try multiple approximation tolerances to find a 4-corner polygon.
 candidate = None
 selected_epsilon = None
 
 for ratio in [0.01, 0.015, 0.02, 0.025, 0.03, 0.04, 0.05, 0.06, 0.08]:
-    approx = cv2.approxPolyDP(
-        contour, ratio * perimeter, True
-    )
-
+    approx = cv2.approxPolyDP(contour, ratio * perimeter, True)
     if len(approx) == 4 and cv2.isContourConvex(approx):
         candidate = approx.reshape(4, 2).astype(np.float32)
         selected_epsilon = ratio
@@ -61,34 +72,46 @@ for ratio in [0.01, 0.015, 0.02, 0.025, 0.03, 0.04, 0.05, 0.06, 0.08]:
 
 method = "contour_approximation"
 
-# Fallback: minimum-area rectangle, explicitly marked as an estimate.
 if candidate is None:
     rect = cv2.minAreaRect(contour)
     candidate = cv2.boxPoints(rect).astype(np.float32)
     method = "minimum_area_rectangle_fallback"
 
-# Order points: top-left, top-right, bottom-right, bottom-left.
-def order_points(points):
-    ordered = np.zeros((4, 2), dtype=np.float32)
-    sums = points.sum(axis=1)
-    diffs = np.diff(points, axis=1).reshape(-1)
-
-    ordered[0] = points[np.argmin(sums)]   # top-left
-    ordered[2] = points[np.argmax(sums)]  # bottom-right
-    ordered[1] = points[np.argmin(diffs)] # top-right
-    ordered[3] = points[np.argmax(diffs)] # bottom-left
-
-    return ordered
-
 corners = order_points(candidate)
 
-# Draw mask contour and estimated four corners.
+tl, tr, br, bl = corners
+
+width_top = float(np.linalg.norm(tr - tl))
+width_bottom = float(np.linalg.norm(br - bl))
+height_left = float(np.linalg.norm(bl - tl))
+height_right = float(np.linalg.norm(br - tr))
+
+pixel_width = int(round(max(width_top, width_bottom)))
+pixel_height = int(round(max(height_left, height_right)))
+
+if pixel_width < 2 or pixel_height < 2:
+    raise RuntimeError("Invalid pixel dimensions.")
+
+destination = np.array([
+    [0, 0],
+    [pixel_width - 1, 0],
+    [pixel_width - 1, pixel_height - 1],
+    [0, pixel_height - 1]
+], dtype=np.float32)
+
+homography = cv2.getPerspectiveTransform(corners, destination)
+
+warped = cv2.warpPerspective(
+    image, homography, (pixel_width, pixel_height)
+)
+
+# Save corner visualization.
 debug = image.copy()
 cv2.drawContours(debug, [contour], -1, (0, 255, 0), 2)
 
-corner_names = ["TL", "TR", "BR", "BL"]
+names = ["TL", "TR", "BR", "BL"]
 
-for name, point in zip(corner_names, corners):
+for name, point in zip(names, corners):
     x, y = point.astype(int)
     cv2.circle(debug, (x, y), 8, (0, 0, 255), -1)
     cv2.putText(
@@ -100,49 +123,52 @@ cv2.polylines(
     debug, [corners.astype(np.int32)], True, (255, 255, 0), 3
 )
 
-output_path = os.path.join(OUTPUT_DIR, "four_corner_debug.jpg")
-cv2.imwrite(output_path, debug)
+cv2.imwrite(os.path.join(OUTPUT_DIR, "four_corner_debug.jpg"), debug)
+cv2.imwrite(os.path.join(OUTPUT_DIR, "perspective_corrected.jpg"), warped)
 
-print("\n----- FOUR CORNER EXTRACTION -----")
-print(f"Method: {method}")
-if selected_epsilon is not None:
-    print(f"Approximation epsilon ratio: {selected_epsilon}")
-
-for name, point in zip(corner_names, corners):
-    print(f"{name}: ({point[0]:.1f}, {point[1]:.1f})")
-
-print(f"\nSaved debug image: {output_path}")
-
-# Perspective rectification using extracted four corners.
-tl, tr, br, bl = corners
-
-width_top = np.linalg.norm(tr - tl)
-width_bottom = np.linalg.norm(br - bl)
-height_right = np.linalg.norm(br - tr)
-height_left = np.linalg.norm(bl - tl)
-
-rect_width = int(max(width_top, width_bottom))
-rect_height = int(max(height_left, height_right))
-
-destination = np.array([
-    [0, 0],
-    [rect_width - 1, 0],
-    [rect_width - 1, rect_height - 1],
-    [0, rect_height - 1]
-], dtype=np.float32)
-
-transform = cv2.getPerspectiveTransform(corners, destination)
-
-warped = cv2.warpPerspective(
-    image,
-    transform,
-    (rect_width, rect_height)
+# Physical scale calibration.
+# Without a valid reference marker, the function returns null dimensions.
+physical = calibrate_dimensions(
+    image=image,
+    painting_corners=corners,
+    marker_size_cm=20.0,
+    expected_marker_id=0
 )
 
-warped_path = os.path.join(OUTPUT_DIR, "perspective_corrected.jpg")
-cv2.imwrite(warped_path, warped)
+measurement = {
+    "image": os.path.basename(IMAGE_PATH),
+    "painting_detected": True,
+    "segmentation": {
+        "mask_area_px": round(area, 2)
+    },
+    "corners": {
+        name: [round(float(point[0]), 2), round(float(point[1]), 2)]
+        for name, point in zip(names, corners)
+    },
+    "geometry": {
+        "pixel_width": pixel_width,
+        "pixel_height": pixel_height,
+        "corner_method": method,
+        "epsilon_ratio": selected_epsilon,
+        "perspective_corrected": True
+    },
+    "physical_dimensions": physical
+}
 
-print("\n----- PERSPECTIVE CORRECTION -----")
-print(f"Rectified pixel width: {rect_width}")
-print(f"Rectified pixel height: {rect_height}")
-print(f"Saved rectified image: {warped_path}")
+json_path = os.path.join(OUTPUT_DIR, "measurement_result.json")
+
+with open(json_path, "w", encoding="utf-8") as f:
+    json.dump(measurement, f, indent=4)
+
+print("\n========== MEASUREMENT RESULT ==========")
+print(f"Image: {measurement['image']}")
+print(f"Painting detected: True")
+print(f"Pixel width: {pixel_width} px")
+print(f"Pixel height: {pixel_height} px")
+print(f"Corner method: {method}")
+print(f"Physical width: {physical['width_ft']}")
+print(f"Physical height: {physical['height_ft']}")
+print(f"Scale source: {physical['scale_source']}")
+print(f"Scale confidence: {physical['confidence']}")
+print(f"JSON saved: {json_path}")
+print("========================================")
