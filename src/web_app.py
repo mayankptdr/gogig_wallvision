@@ -53,6 +53,27 @@ REGRESSOR_PATH = (
     / "dimension_regressor.pkl"
 )
 
+# Download the optional dimension regressor from the private Hugging Face repo.
+if not REGRESSOR_PATH.exists():
+    HF_TOKEN = os.getenv("HF_TOKEN")
+    MODEL_REPO_ID = os.getenv("MODEL_REPO_ID", "mayankptdr/wallvision-model")
+
+    if HF_TOKEN:
+        try:
+            from huggingface_hub import hf_hub_download
+
+            print("Downloading WallVision dimension regressor...")
+            REGRESSOR_PATH = Path(
+                hf_hub_download(
+                    repo_id=MODEL_REPO_ID,
+                    filename="dimension_regressor.pkl",
+                    token=HF_TOKEN,
+                )
+            )
+            print("Dimension regressor downloaded successfully.")
+        except Exception as exc:
+            print(f"WARNING: Dimension regressor download failed: {exc}")
+
 if not WEIGHTS.exists():
     raise FileNotFoundError(f"YOLO weights not found: {WEIGHTS}")
 
