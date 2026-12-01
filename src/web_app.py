@@ -1,5 +1,6 @@
 ﻿
 import json
+import os
 import time
 import cv2
 import numpy as np
@@ -13,10 +14,39 @@ from ultralytics import YOLO
 
 ROOT = Path(__file__).resolve().parent.parent
 
-WEIGHTS = (
+LOCAL_WEIGHTS = (
     ROOT / "runs" / "wallvision" / "segmentation_v2"
     / "weights" / "best.pt"
 )
+
+MODEL_CACHE = ROOT / "model_cache"
+MODEL_CACHE.mkdir(parents=True, exist_ok=True)
+WEIGHTS = LOCAL_WEIGHTS if LOCAL_WEIGHTS.exists() else MODEL_CACHE / "best.pt"
+
+# Download private model weights from Hugging Face when not available locally.
+if not WEIGHTS.exists():
+    from huggingface_hub import hf_hub_download
+
+    HF_TOKEN = os.getenv("HF_TOKEN")
+    MODEL_REPO_ID = os.getenv("MODEL_REPO_ID", "mayankptdr/wallvision-model")
+
+    if not HF_TOKEN:
+        raise RuntimeError("HF_TOKEN environment variable is required to download the private model.")
+
+    print("Downloading WallVision model weights from Hugging Face...")
+    downloaded_weights = hf_hub_download(
+        repo_id=MODEL_REPO_ID,
+        filename="best.pt",
+        token=HF_TOKEN,
+    )
+    WEIGHTS = Path(downloaded_weights)
+    print("WallVision model weights downloaded successfully.")
+
+if not WEIGHTS.exists():
+    raise FileNotFoundError(
+        "YOLO weights not found. Set MODEL_WEIGHTS_URL or place best.pt at "
+        "runs/wallvision/segmentation_v2/weights/best.pt"
+    )
 
 REGRESSOR_PATH = (
     ROOT / "runs" / "wallvision" / "dimension_model"

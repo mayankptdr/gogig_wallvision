@@ -1,7 +1,55 @@
+# Private assignment data
 data/
 outputs/
+evaluation/
+INTERNAL_task_map_do_not_send.json
+**/INTERNAL_task_map_do_not_send.json
+
+# Model weights and training artifacts
+runs/
 *.pt
 *.pth
 *.onnx
-__pycache__/
+*.pkl
+
+# External repositories
+GroundingDINO/
+sam2/
+
+# Secrets and environments
 .env
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Temporary scripts and backups
+src/*backup*.py
+src/*before*.py
+*_backup.py
+apply_gogig_theme.py
+apply_gogig_screens.py
+polish_gogig.py
+transparent_logo.py
+fix_landing.py
+final_professional_polish.py
+
+# Editors and OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Backup and temporary files
+*_backup.py
+*_before_*.py
+apply_gogig_*.py
+polish_gogig.py
+transparent_logo.py
+fix_landing.py
+final_professional_polish.py
+.vscode/
+
+model_cache/
+src/web_app_pre_deploy_backup.py
