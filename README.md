@@ -307,3 +307,21 @@ The trained model is hosted outside the Git repository in a private Hugging Face
 
 
 *gOGig WallVision — because pixels are great at seeing walls, but not always great at measuring them.*
+
+## 10. Latest Hybrid Pipeline Evaluation
+
+The hybrid evaluation was run on all 26 supplied Android-phone sample photographs.
+
+| Metric | Result |
+|---|---:|
+| Images processed | 26 |
+| Painting detection accuracy | 92.31% |
+| Average processing time | 0.54 seconds |
+| Maximum processing time | 1.84 seconds |
+| Images with physical dimension estimates | 1 / 26 |
+
+The pipeline generated an individual JSON result and annotated image for each sample, along with `hybrid_comparison.csv`.
+
+**Dimension limitation:** Metric dimensions were available for only one sample because the remaining photographs did not provide a sufficiently reliable scale reference. Missing dimensions are intentionally returned as unavailable rather than fabricated.
+
+These are results from the hybrid evaluation script and should not be interpreted as YOLO11n-seg validation metrics.
