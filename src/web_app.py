@@ -1,6 +1,7 @@
 ﻿
 import json
 import os
+import sys
 import time
 import cv2
 import numpy as np
@@ -13,6 +14,15 @@ from fastapi.staticfiles import StaticFiles
 from ultralytics import YOLO
 
 ROOT = Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "src"))
+
+os.environ.setdefault(
+    "WALLCHECK_YOLO",
+    str(ROOT / "models" / "yolov8n.onnx")
+)
+
+from wallcheck.pipeline import analyze_image as analyze_reference_image
 
 LOCAL_WEIGHTS = (
     ROOT / "runs" / "wallvision" / "segmentation_v2"
@@ -1224,12 +1234,39 @@ async def analyze_yolo(file: UploadFile = File(...)):
     if image is None:
         raise HTTPException(400, "Could not read uploaded image.")
 
+    reference_result = None
+    reference_debug = None
+    try:
+        reference_result = analyze_reference_image(
+            image,
+            name=file.filename or "upload",
+            out_dir=str(OUTPUT_DIR / "reference"),
+            allow_prior=False
+        )
+
+        reference_debug = reference_result.get("debug_image_url")
+        if reference_debug and Path(reference_debug).exists():
+            debug_image = cv2.imread(reference_debug)
+            if debug_image is not None:
+                cv2.imwrite(str(YOLO_DEBUG), debug_image)
+
+    except Exception as exc:
+        print(f"Reference visibility analysis warning: {exc}")
+
     h, w = image.shape[:2]
 
     # Use the production baseline threshold, not the diagnostic 0.001.
     result = yolo.predict(image, conf=0.26, verbose=False)[0]
 
     if result.masks is None or len(result.masks.data) == 0:
+        if reference_result and reference_result.get("painting_found"):
+            return {
+                **reference_result,
+                "detection_confidence": None,
+                "debug_image_url": "/debug/yolo",
+                "processing_time_seconds": round(time.perf_counter() - start, 3)
+            }
+
         debug = image.copy()
         cv2.putText(debug, "NO PAINTING DETECTED", (25, 45),
                     cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
@@ -1297,6 +1334,11 @@ async def analyze_yolo(file: UploadFile = File(...)):
 
     cv2.imwrite(str(YOLO_DEBUG), debug)
 
+    if reference_debug and Path(reference_debug).exists():
+        reference_image = cv2.imread(reference_debug)
+        if reference_image is not None:
+            cv2.imwrite(str(YOLO_DEBUG), reference_image)
+
     experimental_prediction = None
 
     if regressor_artifact is not None:
@@ -1330,15 +1372,31 @@ async def analyze_yolo(file: UploadFile = File(...)):
         "painting_found": True,
         "detection_confidence": round(detection_confidence, 4),
         "corners_px_bbox": [[x1, y1], [x2, y1], [x2, y2], [x1, y2]],
-        "dimensions": {
-            "width_ft": None,
-            "height_ft": None,
-            "confidence": 0.0,
-            "scale_source": None,
-            "reason": "No known physical scale reference in this image. Physical dimensions withheld."
-        },
+        "dimensions": (
+            reference_result.get("dimensions")
+            if reference_result and reference_result.get("dimensions")
+            else {
+                "width_ft": None,
+                "height_ft": None,
+                "confidence": 0.0,
+                "scale_source": None,
+                "reason": "No reliable physical scale reference. Dimensions withheld."
+            }
+        ),
         "experimental_prediction": experimental_prediction,
         "regression_validation": validation,
+        "painting_clarity": (
+            reference_result.get("painting_clarity")
+            if reference_result else None
+        ),
+        "surroundings": (
+            reference_result.get("surroundings")
+            if reference_result else None
+        ),
+        "reference_dimensions": (
+            reference_result.get("dimensions")
+            if reference_result else None
+        ),
         "debug_image_url": "/debug/yolo",
         "processing_time_seconds": round(time.perf_counter() - start, 3)
     }
